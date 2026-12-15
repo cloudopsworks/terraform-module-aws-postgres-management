@@ -1,3 +1,12 @@
+##
+# (c) 2021-2026
+#     Cloud Ops Works LLC - https://cloudops.works/
+#     Find us on:
+#       GitHub: https://github.com/cloudopsworks
+#       WebSite: https://cloudops.works
+#     Distributed Under Apache v2.0 License
+#
+
 name: AWS PostgreSQL Management Terraform Module
 #logo: logo/logo.jpg
 
@@ -40,7 +49,7 @@ introduction: |-
   - **AWS Secrets Manager** — creates and manages secrets for each database owner and user,
     storing generated passwords securely, with import, recovery-window, and cross-region replica controls.
   - **Lambda password rotation** — configures automatic credential rotation via an existing
-    AWS Lambda function, with configurable rotation period and duration.
+    AWS Lambda function, with configurable rotation schedule and window.
   - **Hoop integration** — registers the PostgreSQL connection as a Hoop resource for secure,
     audited database access without VPN or bastion exposure.
   - **DB engine delegation** — passes `databases`, `users`, `roles`, and rotation state to the
@@ -52,7 +61,7 @@ introduction: |-
   - Automated owner and user secret creation with KMS encryption support.
   - Import of existing owner/user secrets using their deterministic management paths.
   - Configurable alphanumeric-only passwords for client compatibility.
-  - Lambda-driven password rotation with configurable period, duration, and immediate-rotate option.
+  - Lambda-driven password rotation with a configurable schedule and window, and an immediate-rotate option.
   - Hoop connection registration for secure, audited PostgreSQL access.
   - Support for RDS Instance, Aurora Cluster, and direct (non-RDS) PostgreSQL connections.
   - Full delegation of PostgreSQL engine management to `terraform-module-postgres-management`.
@@ -231,8 +240,9 @@ usage: |-
     # rotation_lambda_name: ""                    # (Optional) Lambda function name for password rotation. Default: "".
     rotation_lambda_name = "rds-postgres-rotator"
 
-    # rotation_duration: "1h"                     # (Optional) Lambda rotation duration. Default: "1h".
-    rotation_duration = "1h"
+    rotation_schedule_expression = "" # (Optional) Shared AWS cron() or rate() schedule; requires rotation_lambda_name. Default: "" (use days).
+
+    rotation_duration = "1h" # (Optional) Secrets Manager rotation window. Default: "1h".
 
     # rotate_immediately: false                   # (Optional) Rotate password immediately on apply. Default: false.
     rotate_immediately = false
@@ -241,6 +251,44 @@ usage: |-
     force_reset = false
   }
   ```
+
+  ### Scheduled Secrets Manager rotation
+
+  Set `rotation_schedule_expression` in the scaffolded `inputs.yaml` to override
+  `password_rotation_period` for all eligible Lambda-managed owner and user secrets
+  in this module. A schedule requires an existing rotation Lambda. With the expression
+  omitted or blank, the configured day interval (default: 90 days) still applies when
+  a Lambda is configured. Non-Lambda password management is unchanged.
+
+  ```yaml
+  rotation_lambda_name: "database-rotator"
+  rotation_schedule_expression: "cron(0 3 * * ? *)" # (Optional) Shared AWS cron() or rate() schedule; requires rotation_lambda_name. Default: "" (use days).
+  rotation_duration: "1h" # (Optional) Secrets Manager rotation window. Default: "1h".
+  rotate_immediately: false
+  ```
+
+  This YAML assumes a current Terragrunt scaffold. To opt in from an older unit,
+  update the module ref and ensure its `terragrunt.hcl` forwards the new setting
+  inside the `inputs` block:
+
+  ```hcl
+  rotation_schedule_expression = try(local.local_vars.rotation_schedule_expression, "")
+  ```
+
+  Verify the plan shows the expression instead of the day interval for eligible
+  owner and user rotations. No input changes are needed to keep day-based rotation.
+
+  Use `rate(12 hours)` instead for an interval without a specific clock time. AWS
+  validates the cadence and rotation window; use
+  [Secrets Manager schedule syntax](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotate-secrets_schedule.html).
+  The existing `rotation_duration` is the window length, not a Lambda timeout. For
+  an hourly rate it cannot exceed the interval; for a daily window it must fit before
+  the end of the UTC day and before the next window.
+
+  Clearing the expression restores the configured day interval on the same rotation
+  resources, not the previous password. Changing the schedule can invoke the Lambda
+  to test rotation even with `rotate_immediately: false`, and an already scheduled
+  day/rate rotation might still run.
 
 # Example usage
 examples: |-
